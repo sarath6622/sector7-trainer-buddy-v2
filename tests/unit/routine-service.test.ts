@@ -25,6 +25,7 @@ vi.mock('@/lib/prisma', () => ({
     clientProfile: { findFirst: vi.fn() },
     ptPackage: { findFirst: vi.fn() },
     exercise: { findMany: vi.fn() },
+    user: { findMany: vi.fn() },
     sessionInstance: { findFirst: vi.fn(), update: vi.fn() },
     $transaction: vi.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
   },
@@ -44,6 +45,7 @@ const m = prisma as unknown as {
   clientProfile: Record<string, Mock>;
   ptPackage: Record<string, Mock>;
   exercise: Record<string, Mock>;
+  user: Record<string, Mock>;
   sessionInstance: Record<string, Mock>;
 };
 
@@ -96,6 +98,9 @@ function detail(overrides: Record<string, unknown> = {}) {
     sourceProgramId: null,
     isActive: true,
     isArchived: false,
+    isShared: true,
+    createdByUserId: 'u-admin',
+    updatedByUserId: null,
     updatedAt: new Date(),
     routines: [
       {
@@ -137,6 +142,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.exercise.findMany.mockResolvedValue([{ id: 'ex-bench' }, { id: 'ex-row' }]);
   m.clientProfile.findFirst.mockResolvedValue({ id: CLIENT });
+  m.user.findMany.mockResolvedValue([
+    { id: 'u-admin', firstName: 'Head', lastName: 'Coach' },
+    { id: 'u-trainer', firstName: 'Ravi', lastName: 'K' },
+  ]);
 });
 
 // ─── Pure helpers ────────────────────────────────────────────────────────────
@@ -273,9 +282,14 @@ describe('createLibraryProgram', () => {
 describe('listLibraryProgramDetails', () => {
   it('returns non-archived library programs of the branch, fully nested, capped', async () => {
     m.routineProgram.findMany.mockResolvedValue([]);
-    await routine.listLibraryProgramDetails({ branchId: BRANCH, take: 6 });
+    await routine.listLibraryProgramDetails({ branchId: BRANCH, actor: trainer, take: 6 });
     const args = m.routineProgram.findMany.mock.calls.at(-1)?.[0];
-    expect(args.where).toEqual({ branchId: BRANCH, clientProfileId: null, isArchived: false });
+    expect(args.where).toEqual({
+      branchId: BRANCH,
+      clientProfileId: null,
+      isArchived: false,
+      OR: [{ isShared: true }, { createdByUserId: 'u-trainer' }],
+    });
     expect(args.take).toBe(6);
     expect(args.select.routines.select.exercises).toBeTruthy();
   });
@@ -731,5 +745,181 @@ describe('detachRoutineFromSession', () => {
         actor: clientActor,
       }),
     ).rejects.toMatchObject({ statusCode: 403 });
+  });
+});
+
+// ─── ADR-056: library ownership ──────────────────────────────────────────────
+
+describe('library ownership (ADR-056)', () => {
+  const other: RoutineActor = { ...trainer, userId: 'u-other', trainerProfileId: 'tp-2' };
+  const privateOfTrainer = () => detail({ isShared: false, createdByUserId: 'u-trainer' });
+  const existingRow = (overrides: Record<string, unknown>) => ({
+    id: 'prog-1',
+    name: 'Mine',
+    clientProfileId: null,
+    isArchived: false,
+    routines: [{ id: 'r-a', name: 'Day A' }],
+    ...overrides,
+  });
+
+  it('pure rules: see = admin | shared | own; edit = admin | own', () => {
+    const shared = { isShared: true, createdByUserId: 'u-admin' };
+    const mine = { isShared: false, createdByUserId: 'u-trainer' };
+    expect(routine.canSeeLibraryProgram(trainer, shared)).toBe(true);
+    expect(routine.canSeeLibraryProgram(other, mine)).toBe(false);
+    expect(routine.canSeeLibraryProgram(admin, mine)).toBe(true);
+    expect(routine.canEditLibraryProgram(trainer, shared)).toBe(false);
+    expect(routine.canEditLibraryProgram(trainer, mine)).toBe(true);
+    expect(routine.canEditLibraryProgram(admin, mine)).toBe(true);
+    expect(routine.canEditLibraryProgram(clientActor, { createdByUserId: 'u-client' })).toBe(false);
+  });
+
+  it('trainer-created programs are private by default, admin-created are shared', async () => {
+    m.routineProgram.create.mockResolvedValue(detail({ id: 'p' }));
+    await routine.createLibraryProgram({ input, branchId: BRANCH, actor: trainer });
+    expect(m.routineProgram.create.mock.calls[0]?.[0].data.isShared).toBe(false);
+    await routine.createLibraryProgram({ input, branchId: BRANCH, actor: admin });
+    expect(m.routineProgram.create.mock.calls[1]?.[0].data.isShared).toBe(true);
+    await routine.createLibraryProgram({
+      input: { ...input, isShared: true },
+      branchId: BRANCH,
+      actor: trainer,
+    });
+    expect(m.routineProgram.create.mock.calls[2]?.[0].data.isShared).toBe(true);
+  });
+
+  it('lists shared + own for trainers; scope=all only widens it for admins', async () => {
+    m.routineProgram.findMany.mockResolvedValue([
+      { ...detail(), routines: [] },
+      { ...privateOfTrainer(), id: 'prog-2', routines: [] },
+    ]);
+    const list = await routine.listLibraryPrograms({
+      branchId: BRANCH,
+      actor: trainer,
+      scope: 'all',
+    });
+    expect(m.routineProgram.findMany.mock.calls[0]?.[0].where.OR).toEqual([
+      { isShared: true },
+      { createdByUserId: 'u-trainer' },
+    ]);
+    expect(list.map((p) => [p.canEdit, p.createdBy?.name])).toEqual([
+      [false, 'Head Coach'],
+      [true, 'Ravi K'],
+    ]);
+    await routine.listLibraryPrograms({ branchId: BRANCH, actor: admin, scope: 'all' });
+    expect(m.routineProgram.findMany.mock.calls[1]?.[0].where.OR).toBeUndefined();
+  });
+
+  it("404s another trainer's private program on read", async () => {
+    m.routineProgram.findFirst.mockResolvedValue(privateOfTrainer());
+    await expect(
+      routine.getProgram({ programId: 'prog-1', branchId: BRANCH, actor: other }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('returns a shared gym routine read-only to a trainer, with its creator', async () => {
+    m.routineProgram.findFirst.mockResolvedValue(detail());
+    await expect(
+      routine.getProgram({ programId: 'prog-1', branchId: BRANCH, actor: trainer }),
+    ).resolves.toMatchObject({ canEdit: false, createdBy: { name: 'Head Coach' } });
+  });
+
+  it("403s a trainer editing a gym routine or a colleague's shared one", async () => {
+    m.routineProgram.findFirst.mockResolvedValue(
+      existingRow({ isShared: true, createdByUserId: 'u-admin' }),
+    );
+    await expect(
+      routine.updateProgram({ programId: 'prog-1', input, branchId: BRANCH, actor: trainer }),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'ROUTINE_FORBIDDEN' });
+    expect(tx.routineProgram.update).not.toHaveBeenCalled();
+  });
+
+  it("404s (not 403s) a trainer editing someone's private program", async () => {
+    m.routineProgram.findFirst.mockResolvedValue(
+      existingRow({ isShared: false, createdByUserId: 'u-trainer' }),
+    );
+    await expect(
+      routine.updateProgram({ programId: 'prog-1', input, branchId: BRANCH, actor: other }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('lets the owner edit and share, recording the editor', async () => {
+    m.routineProgram.findFirst
+      .mockResolvedValueOnce(existingRow({ isShared: false, createdByUserId: 'u-trainer' }))
+      .mockResolvedValueOnce(privateOfTrainer());
+    await routine.updateProgram({
+      programId: 'prog-1',
+      input: { ...input, isShared: true },
+      branchId: BRANCH,
+      actor: trainer,
+    });
+    expect(tx.routineProgram.update.mock.calls[0]?.[0].data).toMatchObject({
+      isShared: true,
+      updatedByUserId: 'u-trainer',
+    });
+  });
+
+  it('keeps isShared unchanged when the field is omitted', async () => {
+    m.routineProgram.findFirst
+      .mockResolvedValueOnce(existingRow({ isShared: true, createdByUserId: 'u-admin' }))
+      .mockResolvedValueOnce(detail());
+    await routine.updateProgram({ programId: 'prog-1', input, branchId: BRANCH, actor: admin });
+    expect(tx.routineProgram.update.mock.calls[0]?.[0].data.isShared).toBe(true);
+  });
+
+  it("403s a trainer archiving a routine they didn't make", async () => {
+    m.routineProgram.findFirst.mockResolvedValue(
+      existingRow({ isShared: true, createdByUserId: 'u-admin' }),
+    );
+    await expect(
+      routine.archiveLibraryProgram({ programId: 'prog-1', branchId: BRANCH, actor: trainer }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(m.routineProgram.update).not.toHaveBeenCalled();
+  });
+
+  it("404s assigning another trainer's private program", async () => {
+    m.routineProgram.findFirst.mockResolvedValue(privateOfTrainer());
+    await expect(
+      routine.assignProgram({
+        programId: 'prog-1',
+        clientProfileId: CLIENT,
+        branchId: BRANCH,
+        actor: other,
+      }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(tx.routineProgram.create).not.toHaveBeenCalled();
+  });
+
+  it('duplicate makes a private copy owned by the actor, and audits', async () => {
+    m.routineProgram.findFirst.mockResolvedValue(detail());
+    m.routineProgram.create.mockResolvedValue(
+      detail({ id: 'dup-1', isShared: false, createdByUserId: 'u-trainer' }),
+    );
+    const dup = await routine.duplicateLibraryProgram({
+      programId: 'prog-1',
+      branchId: BRANCH,
+      actor: trainer,
+    });
+    const data = m.routineProgram.create.mock.calls[0]?.[0].data;
+    expect(data).toMatchObject({
+      name: 'Push / Pull / Legs (copy)',
+      isShared: false,
+      createdByUserId: 'u-trainer',
+      clientProfileId: null,
+      sourceProgramId: 'prog-1',
+    });
+    expect(data.routines.create).toHaveLength(3);
+    expect(dup).toMatchObject({ id: 'dup-1', canEdit: true });
+    expect(auditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ROUTINE_PROGRAM_DUPLICATED', subjectId: 'dup-1' }),
+    );
+  });
+
+  it("can't duplicate a private program you can't see", async () => {
+    m.routineProgram.findFirst.mockResolvedValue(privateOfTrainer());
+    await expect(
+      routine.duplicateLibraryProgram({ programId: 'prog-1', branchId: BRANCH, actor: other }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(m.routineProgram.create).not.toHaveBeenCalled();
   });
 });

@@ -565,6 +565,8 @@ export const routineProgramInputSchema = z.object({
   name: z.string().trim().min(1, 'Program name is required').max(80),
   notes: z.string().trim().max(2000).nullable().optional(),
   routines: z.array(routineInputSchema).min(1, 'Add at least one routine').max(14),
+  // ADR-056 — library only. Omitted on create = role default; on update = unchanged.
+  isShared: z.boolean().optional(),
 });
 
 export const assignRoutineProgramSchema = z.object({

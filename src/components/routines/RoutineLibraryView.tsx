@@ -2,19 +2,27 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Archive, ChevronRight, ClipboardList, Plus } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { useSession } from 'next-auth/react';
+import { Archive, ChevronRight, ClipboardList, Copy, Lock, Plus, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { useConfirm } from '@/hooks/use-confirm';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { ProgramSummaryDto } from './program-draft';
 
 /**
- * Branch routine library (ADR-053). Shared by /trainer/routines and
- * /admin/routines — trainers and admins have the same authoring rights,
- * mirroring the exercise library (ADR-039).
+ * Branch routine library (ADR-053/056). Shared by /trainer/routines and
+ * /admin/routines. Trainers see gym (shared) routines plus their own private
+ * ones and edit only their own; admins edit all, and the admin page also
+ * lists other trainers' private routines.
  */
 export function RoutineLibraryView({ basePath }: { basePath: string }) {
   const { confirm, ConfirmDialog } = useConfirm();
+  const router = useRouter();
+  const { data: auth } = useSession();
+  const myId = auth?.user?.id;
+  const adminPage = basePath.startsWith('/admin');
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [programs, setPrograms] = useState<ProgramSummaryDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [showArchived, setShowArchived] = useState(false);
@@ -22,7 +30,9 @@ export function RoutineLibraryView({ basePath }: { basePath: string }) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/routine-programs?includeArchived=${showArchived}`);
+      const res = await fetch(
+        `/api/routine-programs?includeArchived=${showArchived}${adminPage ? '&scope=all' : ''}`,
+      );
       const json = await res.json();
       if (!res.ok) {
         toast.error(json.error ?? 'Could not load routines');
@@ -34,7 +44,25 @@ export function RoutineLibraryView({ basePath }: { basePath: string }) {
     } finally {
       setLoading(false);
     }
-  }, [showArchived]);
+  }, [showArchived, adminPage]);
+
+  async function duplicate(program: ProgramSummaryDto) {
+    setDuplicatingId(program.id);
+    try {
+      const res = await fetch(`/api/routine-programs/${program.id}/duplicate`, { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok) {
+        toast.error(json.error ?? 'Could not duplicate');
+        return;
+      }
+      toast.success('Copied to your routines');
+      router.push(`${basePath}/${json.data.id}`);
+    } catch {
+      toast.error('Could not duplicate. Check your connection.');
+    } finally {
+      setDuplicatingId(null);
+    }
+  }
 
   useEffect(() => {
     void load();
@@ -66,7 +94,8 @@ export function RoutineLibraryView({ basePath }: { basePath: string }) {
         <div>
           <h1 className="text-xl font-bold tracking-tight">Routines</h1>
           <p className="text-xs text-muted-foreground">
-            Programs you can assign to clients. Each client gets their own copy.
+            Your routines are private unless you share them. Gym routines can be duplicated and
+            changed. Each client gets their own copy.
           </p>
         </div>
         <Link
@@ -137,10 +166,21 @@ export function RoutineLibraryView({ basePath }: { basePath: string }) {
                       Archived
                     </span>
                   )}
+                  <span
+                    className={`flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                      p.isShared ? 'bg-sky-500/10 text-sky-400' : 'bg-muted text-muted-foreground'
+                    }`}
+                  >
+                    {p.isShared ? <Users className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+                    {p.isShared ? 'Shared' : 'Private'}
+                  </span>
                 </div>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
                   {p.routineCount} {p.routineCount === 1 ? 'routine' : 'routines'} ·{' '}
-                  {p.exerciseCount} exercises
+                  {p.exerciseCount} exercises ·{' '}
+                  {p.createdBy?.id === myId
+                    ? 'By you'
+                    : `By ${p.createdBy?.name ?? 'a former staff member'}`}
                 </p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {p.routines.map((r) => (
@@ -157,14 +197,24 @@ export function RoutineLibraryView({ basePath }: { basePath: string }) {
               <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" />
             </Link>
             {!p.isArchived && (
-              <div className="flex justify-end border-t border-white/[0.06] px-2 py-1">
+              <div className="flex justify-end gap-1 border-t border-white/[0.06] px-2 py-1">
                 <button
-                  onClick={() => void archive(p)}
-                  className="flex h-10 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-muted-foreground active:bg-muted"
+                  onClick={() => void duplicate(p)}
+                  disabled={duplicatingId !== null}
+                  className="flex h-10 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-muted-foreground active:bg-muted disabled:opacity-50"
                 >
-                  <Archive className="h-3.5 w-3.5" />
-                  Archive
+                  <Copy className="h-3.5 w-3.5" />
+                  {duplicatingId === p.id ? 'Copying…' : 'Duplicate'}
                 </button>
+                {p.canEdit && (
+                  <button
+                    onClick={() => void archive(p)}
+                    className="flex h-10 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-muted-foreground active:bg-muted"
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    Archive
+                  </button>
+                )}
               </div>
             )}
           </div>

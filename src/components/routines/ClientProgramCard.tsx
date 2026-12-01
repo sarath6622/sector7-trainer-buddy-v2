@@ -60,7 +60,7 @@ export function ClientProgramCard({
     if (program) {
       const ok = await confirm({
         title: `Replace ${program.name}?`,
-        description: `${clientName ?? 'The client'} switches to ${source.name}. Their logged sessions are kept.`,
+        description: `${program.createdBy ? `${program.createdBy.name} set up this plan. ` : ''}${clientName ?? 'The client'} switches to ${source.name} for every trainer. Their logged sessions are kept.`,
         confirmText: 'Replace',
       });
       if (!ok) return;
@@ -160,6 +160,14 @@ export function ClientProgramCard({
         <div className="space-y-2.5">
           <div>
             <p className="text-sm font-semibold">{program.name}</p>
+            {program.createdBy && (
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Set up by {program.createdBy.name}
+                {program.updatedBy && program.updatedBy.id !== program.createdBy.id
+                  ? `. Last changed by ${program.updatedBy.name}`
+                  : ''}
+              </p>
+            )}
             {program.notes && (
               <p className="mt-0.5 whitespace-pre-wrap text-xs text-muted-foreground">
                 {program.notes}
@@ -183,7 +191,7 @@ export function ClientProgramCard({
           {library === null && <Skeleton className="h-16 w-full rounded-xl" />}
           {library?.length === 0 && (
             <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-              The routine library is empty. Create a program under Routines first.
+              No routines yet. Create one under Routines, or ask an admin to share one.
             </p>
           )}
           {library?.map((p) => (

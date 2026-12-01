@@ -14,6 +14,11 @@ import type { RoutineInput, RoutineProgramInput } from '@/lib/validators';
  * routines to an in-progress session, which links the session
  * (`SessionInstance.routineId`) and adds the routine's exercises as zero-set
  * WorkoutLogs — the logger then shows the targets beside each card.
+ *
+ * Ownership (ADR-056): a library program belongs to its creator. Trainers see
+ * shared programs plus their own and edit only their own; admins see and edit
+ * all. Trainer-created programs are private by default. A client keeps ONE
+ * plan, shared by every trainer who manages that client.
  */
 
 const STAFF_ROLES = ['TRAINER', 'BRANCH_ADMIN', 'SUPER_ADMIN'];
@@ -72,6 +77,9 @@ const PROGRAM_DETAIL_SELECT = {
   sourceProgramId: true,
   isActive: true,
   isArchived: true,
+  isShared: true,
+  createdByUserId: true,
+  updatedByUserId: true,
   updatedAt: true,
   routines: {
     orderBy: { orderIndex: 'asc' },
@@ -230,6 +238,72 @@ function assertStaff(actor: RoutineActor) {
   }
 }
 
+function isAdmin(actor: RoutineActor): boolean {
+  return hasAnyRole(actor.roles, ADMIN_ROLES);
+}
+
+/** ADR-056 see-library: admins all; others shared programs plus their own. */
+export function canSeeLibraryProgram(
+  actor: RoutineActor,
+  program: { isShared: boolean; createdByUserId: string },
+): boolean {
+  return isAdmin(actor) || program.isShared || program.createdByUserId === actor.userId;
+}
+
+/** ADR-056 edit-library: admins, or the trainer who created it. */
+export function canEditLibraryProgram(
+  actor: RoutineActor,
+  program: { createdByUserId: string },
+): boolean {
+  return (
+    isRoutineStaff(actor.roles) && (isAdmin(actor) || program.createdByUserId === actor.userId)
+  );
+}
+
+/** Prisma filter matching see-library for non-admin listings (shared + own). */
+function visibleLibraryWhere(actor: RoutineActor): Prisma.RoutineProgramWhereInput {
+  return { OR: [{ isShared: true }, { createdByUserId: actor.userId }] };
+}
+
+function assertCanEditLibrary(actor: RoutineActor, program: { createdByUserId: string }) {
+  assertStaff(actor);
+  if (!canEditLibraryProgram(actor, program)) {
+    throw new AppError(
+      'ROUTINE_FORBIDDEN',
+      'Only the trainer who made this routine or an admin can change it. Duplicate it to make your own.',
+      403,
+    );
+  }
+}
+
+type Person = { id: string; name: string };
+
+/** Resolves user ids to `{ id, name }` in one query (no FK relation on these columns). */
+async function loadPeople(ids: (string | null | undefined)[]): Promise<Map<string, Person>> {
+  const unique = [...new Set(ids.filter((id): id is string => !!id))];
+  if (unique.length === 0) return new Map();
+  const users = await prisma.user.findMany({
+    where: { id: { in: unique } },
+    select: { id: true, firstName: true, lastName: true },
+  });
+  return new Map(
+    users.map((u) => [u.id, { id: u.id, name: `${u.firstName} ${u.lastName}`.trim() }]),
+  );
+}
+
+async function withPeople<T extends { createdByUserId: string; updatedByUserId: string | null }>(
+  program: T,
+  canEdit?: boolean,
+) {
+  const people = await loadPeople([program.createdByUserId, program.updatedByUserId]);
+  return {
+    ...program,
+    createdBy: people.get(program.createdByUserId) ?? null,
+    updatedBy: program.updatedByUserId ? (people.get(program.updatedByUserId) ?? null) : null,
+    ...(canEdit === undefined ? {} : { canEdit }),
+  };
+}
+
 /**
  * Operator decision 2026-10-18: admins manage any client in the branch;
  * trainers only clients they hold an active PT package with.
@@ -293,16 +367,23 @@ async function getProgramDetailOrThrow(programId: string, branchId: string) {
 
 export async function listLibraryPrograms({
   branchId,
+  actor,
   includeArchived = false,
+  scope = 'visible',
 }: {
   branchId: string;
+  actor: RoutineActor;
   includeArchived?: boolean;
+  /** 'all' (admins only) also returns other trainers' private programs. */
+  scope?: 'visible' | 'all';
 }) {
+  const everything = scope === 'all' && isAdmin(actor);
   const programs = await prisma.routineProgram.findMany({
     where: {
       branchId,
       clientProfileId: null,
       ...(includeArchived ? {} : { isArchived: false }),
+      ...(everything ? {} : visibleLibraryWhere(actor)),
     },
     orderBy: [{ isArchived: 'asc' }, { updatedAt: 'desc' }],
     select: {
@@ -310,6 +391,8 @@ export async function listLibraryPrograms({
       name: true,
       notes: true,
       isArchived: true,
+      isShared: true,
+      createdByUserId: true,
       updatedAt: true,
       routines: {
         orderBy: { orderIndex: 'asc' },
@@ -318,12 +401,16 @@ export async function listLibraryPrograms({
     },
   });
 
+  const people = await loadPeople(programs.map((p) => p.createdByUserId));
   return programs.map((p) => ({
     id: p.id,
     name: p.name,
     notes: p.notes,
     isArchived: p.isArchived,
     updatedAt: p.updatedAt,
+    isShared: p.isShared,
+    createdBy: people.get(p.createdByUserId) ?? null,
+    canEdit: canEditLibraryProgram(actor, p),
     routineCount: p.routines.length,
     exerciseCount: p.routines.reduce((sum, r) => sum + r._count.exercises, 0),
     routines: p.routines.map((r) => ({
@@ -341,13 +428,17 @@ export async function listLibraryPrograms({
  */
 export async function listLibraryProgramDetails({
   branchId,
+  actor,
   take,
 }: {
   branchId: string;
+  actor: RoutineActor;
   take?: number;
 }) {
+  // Shared + own for everyone, admins too: this feeds the session picker,
+  // where other trainers' private programs are noise.
   return prisma.routineProgram.findMany({
-    where: { branchId, clientProfileId: null, isArchived: false },
+    where: { branchId, clientProfileId: null, isArchived: false, ...visibleLibraryWhere(actor) },
     orderBy: { updatedAt: 'desc' },
     take,
     select: PROGRAM_DETAIL_SELECT,
@@ -372,6 +463,8 @@ export async function createLibraryProgram({
       clientProfileId: null,
       name: input.name.trim(),
       notes: blankToNull(input.notes),
+      // ADR-056: trainers' routines are private unless shared; admins' are gym routines.
+      isShared: input.isShared ?? isAdmin(actor),
       createdByUserId: actor.userId,
       routines: { create: routinesCreate(input) },
     },
@@ -384,10 +477,60 @@ export async function createLibraryProgram({
     subjectType: 'RoutineProgram',
     subjectId: created.id,
     branchId,
-    newValue: programAuditSummary(input),
+    newValue: { ...programAuditSummary(input), isShared: created.isShared },
   });
 
-  return created;
+  return withPeople(created, true);
+}
+
+/**
+ * ADR-056 — copy a visible library program into a new PRIVATE one owned by the
+ * actor. How a trainer customises a gym routine or a colleague's shared one.
+ */
+export async function duplicateLibraryProgram({
+  programId,
+  branchId,
+  actor,
+}: {
+  programId: string;
+  branchId: string;
+  actor: RoutineActor;
+}) {
+  assertStaff(actor);
+  const source = await prisma.routineProgram.findFirst({
+    where: { id: programId, branchId, clientProfileId: null, isArchived: false },
+    select: PROGRAM_DETAIL_SELECT,
+  });
+  if (!source || !canSeeLibraryProgram(actor, source)) {
+    throw new AppError('PROGRAM_NOT_FOUND', 'Program not found', 404);
+  }
+  const input = programToInput(source);
+  const name = `${source.name} (copy)`.slice(0, 80);
+  const created = await prisma.routineProgram.create({
+    data: {
+      branchId,
+      clientProfileId: null,
+      sourceProgramId: source.id,
+      name,
+      notes: input.notes ?? null,
+      isShared: false,
+      createdByUserId: actor.userId,
+      routines: { create: routinesCreate(input) },
+    },
+    select: PROGRAM_DETAIL_SELECT,
+  });
+
+  await auditLog({
+    action: 'ROUTINE_PROGRAM_DUPLICATED',
+    actorId: actor.userId,
+    subjectType: 'RoutineProgram',
+    subjectId: created.id,
+    branchId,
+    newValue: programAuditSummary({ ...input, name }),
+    metadata: { sourceProgramId: source.id },
+  });
+
+  return withPeople(created, true);
 }
 
 /**
@@ -404,9 +547,21 @@ export async function getProgram({
   actor: RoutineActor;
 }) {
   const program = await getProgramDetailOrThrow(programId, branchId);
-  if (isRoutineStaff(actor.roles)) return program;
+  if (isRoutineStaff(actor.roles)) {
+    if (!program.clientProfileId) {
+      if (!canSeeLibraryProgram(actor, program)) {
+        throw new AppError('PROGRAM_NOT_FOUND', 'Program not found', 404);
+      }
+      return withPeople(program, canEditLibraryProgram(actor, program));
+    }
+    const canEdit = await assertCanManageClient(actor, program.clientProfileId, branchId).then(
+      () => true,
+      () => false,
+    );
+    return withPeople(program, canEdit);
+  }
   if (program.clientProfileId && program.clientProfileId === actor.clientProfileId) {
-    return program;
+    return withPeople(program, false);
   }
   // 404, not 403: don't confirm the id exists to someone who can't see it.
   throw new AppError('PROGRAM_NOT_FOUND', 'Program not found', 404);
@@ -437,6 +592,8 @@ export async function updateProgram({
       name: true,
       clientProfileId: true,
       isArchived: true,
+      isShared: true,
+      createdByUserId: true,
       routines: { select: { id: true, name: true } },
     },
   });
@@ -446,8 +603,13 @@ export async function updateProgram({
   if (existing.clientProfileId) {
     await assertCanManageClient(actor, existing.clientProfileId, branchId);
   } else {
-    assertStaff(actor);
+    if (!canSeeLibraryProgram(actor, existing)) {
+      throw new AppError('PROGRAM_NOT_FOUND', 'Program not found', 404);
+    }
+    assertCanEditLibrary(actor, existing);
   }
+  const nextShared =
+    !existing.clientProfileId && input.isShared !== undefined ? input.isShared : existing.isShared;
   await assertExercisesExist(input);
 
   const existingIds = new Set(existing.routines.map((r) => r.id));
@@ -459,7 +621,12 @@ export async function updateProgram({
   await prisma.$transaction(async (tx) => {
     await tx.routineProgram.update({
       where: { id: programId },
-      data: { name: input.name.trim(), notes: blankToNull(input.notes) },
+      data: {
+        name: input.name.trim(),
+        notes: blankToNull(input.notes),
+        isShared: nextShared,
+        updatedByUserId: actor.userId,
+      },
     });
     if (removedIds.length > 0) {
       await tx.routine.deleteMany({ where: { id: { in: removedIds }, programId } });
@@ -490,15 +657,19 @@ export async function updateProgram({
     subjectType: 'RoutineProgram',
     subjectId: programId,
     branchId,
-    oldValue: { name: existing.name, routines: existing.routines.map((r) => r.name) },
-    newValue: programAuditSummary(input),
+    oldValue: {
+      name: existing.name,
+      routines: existing.routines.map((r) => r.name),
+      isShared: existing.isShared,
+    },
+    newValue: { ...programAuditSummary(input), isShared: nextShared },
     metadata: {
       clientProfileId: existing.clientProfileId,
       removedRoutineIds: removedIds,
     },
   });
 
-  return getProgramDetailOrThrow(programId, branchId);
+  return withPeople(await getProgramDetailOrThrow(programId, branchId), true);
 }
 
 /** Soft-archive a library program. Client copies go through unassign. */
@@ -514,11 +685,12 @@ export async function archiveLibraryProgram({
   assertStaff(actor);
   const existing = await prisma.routineProgram.findFirst({
     where: { id: programId, branchId, clientProfileId: null },
-    select: { id: true, name: true, isArchived: true },
+    select: { id: true, name: true, isArchived: true, isShared: true, createdByUserId: true },
   });
-  if (!existing) {
+  if (!existing || !canSeeLibraryProgram(actor, existing)) {
     throw new AppError('PROGRAM_NOT_FOUND', 'Program not found', 404);
   }
+  assertCanEditLibrary(actor, existing);
   if (!existing.isArchived) {
     await prisma.routineProgram.update({
       where: { id: programId },
@@ -561,7 +733,7 @@ export async function assignProgram({
     where: { id: programId, branchId, clientProfileId: null, isArchived: false },
     select: PROGRAM_DETAIL_SELECT,
   });
-  if (!source) {
+  if (!source || !canSeeLibraryProgram(actor, source)) {
     throw new AppError('PROGRAM_NOT_FOUND', 'Program not found', 404);
   }
   await assertCanManageClient(actor, clientProfileId, branchId);
@@ -643,7 +815,7 @@ export async function getActiveClientProgram({
       : null;
 
   return {
-    ...program,
+    ...(await withPeople(program)),
     nextRoutineId: pickNextRoutineId(program.routines, last?.routineId ?? null),
     lastUsed:
       last && last.routineId

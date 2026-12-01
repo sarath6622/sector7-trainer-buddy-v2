@@ -4,6 +4,32 @@
 
 ---
 
+## Routine ownership: private by default, gym routines admin-only (2026-11-28)
+
+### S7-RT-04: Stop one trainer's routine edits changing other trainers' routines
+
+- **Agent:** @architect + @backend + @ui + @qa
+- **Completed:** 2026-11-28, on `main` working tree, **not committed, not deployed.**
+  Migration `20261128120000_routine_program_ownership` is applied to LOCAL Docker only. It is
+  additive, so apply it to Neon first, then deploy.
+- **Decisions:** ADR-056.
+- **Files Changed:**
+  - `prisma/schema.prisma` + migration: `RoutineProgram.isShared`, `updatedByUserId`, admin backfill
+  - `src/services/routine.service.ts`: see/edit rules, visibility filter, people names, `duplicateLibraryProgram`
+  - `src/app/api/routine-programs/route.ts` (actor + `?scope=all`), `[id]/duplicate/route.ts` (new)
+  - `src/lib/validators.ts`: `isShared` on program input
+  - `src/components/routines/{RoutineLibraryView,ProgramEditorView,ClientProgramCard,program-draft}.tsx/ts`:
+    Shared/Private badges, owner, Duplicate, Archive only when allowed, read-only view, share toggle,
+    plan attribution
+  - `memory/api-contracts.md`, `memory/schema.md`, `memory/decisions.md`
+- **Tests:** `tests/unit/routine-service.test.ts` (+13 ownership), `tests/unit/routine-library-ownership.test.tsx`
+  (new, 4), `tests/e2e/routine-ownership.spec.ts` (new, 6: gym routine read-only + duplicate, private
+  hidden from list/page, owner shares, session picker filtering, admin sees private + edits gym routine,
+  client plan attribution). Full Playwright suite 21/21 green. Full unit suite: 41 failures, all
+  pre-existing in non-routine files.
+- **Verified:** a scratchpad script drove the real service as several trainers on local DB.
+  Library leaks are closed; the shared client plan remains by decision. Screenshots taken at 390×844.
+
 ## Left-the-gym clients: deactivate + renew notice at login (2026-10-22)
 
 ### S7-AUTH-02: Mark a client as left, block their login with a renew-membership message

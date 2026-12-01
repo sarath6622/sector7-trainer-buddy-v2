@@ -48,6 +48,17 @@ export interface ProgramDetailDto {
   isArchived: boolean;
   updatedAt: string;
   routines: RoutineDetailDto[];
+  /** ADR-056 — library: visible to every trainer. Absent on older payloads. */
+  isShared?: boolean;
+  createdBy?: PersonDto | null;
+  updatedBy?: PersonDto | null;
+  /** The requesting user may save changes (owner/admin, or manage-client for a copy). */
+  canEdit?: boolean;
+}
+
+export interface PersonDto {
+  id: string;
+  name: string;
 }
 
 export interface ClientProgramDto extends ProgramDetailDto {
@@ -64,6 +75,9 @@ export interface ProgramSummaryDto {
   routineCount: number;
   exerciseCount: number;
   routines: { id: string; name: string; exerciseCount: number }[];
+  isShared: boolean;
+  createdBy: PersonDto | null;
+  canEdit: boolean;
 }
 
 // ─── Draft ───────────────────────────────────────────────────────────────────

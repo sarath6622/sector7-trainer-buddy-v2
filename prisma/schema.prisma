@@ -1364,7 +1364,12 @@ model RoutineProgram {
   notes           String?
   isActive        Boolean  @default(true)
   isArchived      Boolean  @default(false)
+  /// ADR-056 — library only: visible to every trainer in the branch. Private
+  /// (owner + admins) when false. Admin-created "gym routines" are shared.
+  isShared        Boolean  @default(false)
   createdByUserId String
+  /// ADR-056 — last editor, shown on shared client plans. Null = never edited.
+  updatedByUserId String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 

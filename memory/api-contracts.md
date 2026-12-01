@@ -1273,28 +1273,46 @@ Roles:
 - **manage-client** = BRANCH_ADMIN/SUPER_ADMIN for any client in the branch, or
   a TRAINER who holds an **active `PtPackage`** with that client. Otherwise
   `403 ROUTINE_FORBIDDEN`.
+- **Library ownership (ADR-056, 2026-11-28).** A library program belongs to its
+  creator (`createdByUserId`).
+  - **see-library** = admin, or the program is `isShared`, or the actor created it.
+    Anything else is `404 PROGRAM_NOT_FOUND`, never 403.
+  - **edit-library** = admin, or the actor created it. Otherwise `403 ROUTINE_FORBIDDEN`.
+    Covers PUT, archive and changing `isShared`.
+  - Trainer-created programs are private (`isShared=false`) unless the owner shares them.
+    Admin-created programs default to shared ("gym routines"); only admins edit them.
+  - A client still has exactly ONE plan (operator decision 2026-11-28): every trainer of
+    that client with manage-client rights sees and edits the same copy.
 
 ```
 GET    /api/routine-programs                         → { data: ProgramSummary[] }
-       Library programs only. ?includeArchived=true to include archived. Role: STAFF.
+       Library programs the actor can see (see-library), shared + own. ?includeArchived=true
+       to include archived. ?scope=all (admins only, ignored otherwise) also returns other
+       trainers' private programs, for the admin library page. Role: STAFF.
        ?detail=true → { data: ProgramDetail[] } instead: non-archived library programs fully
        nested, newest first; ?limit=N caps it (max 50). Used by the session logger's routine
        card so it loads the library in one request. Role: STAFF.
 POST   /api/routine-programs                         → body ProgramInput → 201 { data: ProgramDetail }
-       Creates a LIBRARY program. Role: STAFF.
+       Creates a LIBRARY program owned by the actor. `isShared` defaults to true for admins,
+       false for trainers. Role: STAFF.
 GET    /api/routine-programs/[id]                    → { data: ProgramDetail }
-       Library: STAFF. Client copy: STAFF, or the CLIENT who owns it.
+       Library: see-library. Client copy: STAFF, or the CLIENT who owns it.
 PUT    /api/routine-programs/[id]                    → body ProgramInput → { data: ProgramDetail }
        Replaces the whole nested document (delete-then-recreate in one transaction).
-       Library: STAFF. Client copy: manage-client.
+       Library: edit-library. Client copy: manage-client. `isShared` omitted = unchanged;
+       ignored on client copies. Sets `updatedByUserId`.
        Sessions already linked to a replaced routine keep their history; their
        routineId is preserved when the routine's id is sent back (see RoutineInput.id).
 DELETE /api/routine-programs/[id]                    → { data: { id } }
-       Library programs only: soft-archive (isArchived=true). Role: STAFF.
+       Library programs only: soft-archive (isArchived=true). Role: edit-library.
        Client copies are removed with DELETE /clients/[clientProfileId] below.
 POST   /api/routine-programs/[id]/assign             → body { clientProfileId } → 201 { data: ProgramDetail }
-       [id] must be a non-archived LIBRARY program. Deep-copies it to the client and
+       [id] must be a non-archived LIBRARY program the actor can see. Deep-copies it to the client and
        deactivates the client's previous active copy (same transaction). Role: manage-client.
+POST   /api/routine-programs/[id]/duplicate          → 201 { data: ProgramDetail }
+       [id] must be a non-archived LIBRARY program the actor can see. Creates a private
+       library program owned by the actor, named "<name> (copy)". The way a trainer
+       customises a routine they cannot edit. Role: STAFF. (ADR-056)
 GET    /api/routine-programs/clients/[clientProfileId] → { data: ClientProgram | null }
        The client's active copy plus the rotation pointer.
        Role: canReadClientTrainingData (staff, or the client themselves).
@@ -1325,6 +1343,7 @@ ProgramInput = {
   name: string;                       // 1–80
   notes?: string | null;              // ≤ 2000, "Program Notes" shown to the client
   routines: RoutineInput[];           // 1–14, order = array order
+  isShared?: boolean;                 // library only (ADR-056); see POST/PUT defaults
 };
 RoutineInput = {
   id?: string;                        // existing routine id → kept on PUT so linked sessions stay linked
@@ -1353,12 +1372,20 @@ ProgramSummary = {
   routineCount: number; exerciseCount: number;
   routines: { id: string; name: string; exerciseCount: number }[];
   updatedAt: string;
+  isShared: boolean;                  // ADR-056
+  createdBy: { id: string; name: string } | null;
+  canEdit: boolean;                   // edit-library for the requesting actor
 };
 ProgramDetail = {
   id: string; name: string; notes: string | null;
   clientProfileId: string | null; sourceProgramId: string | null;
   isActive: boolean; isArchived: boolean; updatedAt: string;
   routines: RoutineDetail[];          // by orderIndex
+  // ADR-056, on GET/PUT/POST [id] responses (not in ?detail=true lists):
+  isShared: boolean;
+  createdBy: { id: string; name: string } | null;
+  updatedBy: { id: string; name: string } | null;  // last editor; null = never edited
+  canEdit?: boolean;                  // edit-library / manage-client for the actor
 };
 RoutineDetail = {
   id: string; name: string; notes: string | null; orderIndex: number;

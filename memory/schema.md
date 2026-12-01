@@ -1112,6 +1112,12 @@ enum and one nullable FK. **`WorkoutLog` / `WorkoutSet` are unchanged.**
 `id, branchId, clientProfileId?, sourceProgramId?, name, notes?, isActive (default true),
 isArchived (default false), createdByUserId, createdAt, updatedAt`.
 
+- **ADR-056 (2026-11-28, migration `20261128120000_routine_program_ownership`, additive):**
+  `isShared Boolean @default(false)`: library only, visible to every trainer when true;
+  private to the creator (plus admins) when false. `updatedByUserId String?`: last editor,
+  no FK (resolved to a name in the service). Backfill: library programs created by a
+  BRANCH_ADMIN/SUPER_ADMIN were set `isShared = true` (gym routines).
+
 - `clientProfileId NULL` → **branch library template** (trainers + admins author).
 - `clientProfileId SET` → **a client's own copy**, deep-copied on assign
   (`sourceProgramId` = the template). Library edits never propagate.

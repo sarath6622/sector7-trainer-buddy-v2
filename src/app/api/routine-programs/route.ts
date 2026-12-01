@@ -5,7 +5,9 @@ import { routineProgramInputSchema } from '@/lib/validators';
 import * as routineService from '@/services/routine.service';
 
 /**
- * GET /api/routine-programs — library programs (ADR-053). Trainers + admins.
+ * GET /api/routine-programs — library programs the actor can see (ADR-053/056):
+ * shared ones plus their own. ?scope=all (admins only) adds other trainers'
+ * private programs.
  * ?includeArchived=true also returns archived programs.
  * ?detail=true returns non-archived programs fully nested (ProgramDetail[]),
  * optionally capped with ?limit=N.
@@ -26,13 +28,16 @@ export async function GET(req: Request) {
       const limit = Number(url.searchParams.get('limit'));
       const data = await routineService.listLibraryProgramDetails({
         branchId: session.user.branchId,
+        actor,
         take: Number.isInteger(limit) && limit > 0 ? Math.min(limit, 50) : undefined,
       });
       return NextResponse.json({ data });
     }
     const data = await routineService.listLibraryPrograms({
       branchId: session.user.branchId,
+      actor,
       includeArchived: url.searchParams.get('includeArchived') === 'true',
+      scope: url.searchParams.get('scope') === 'all' ? 'all' : 'visible',
     });
     return NextResponse.json({ data });
   } catch (error) {

@@ -8,10 +8,13 @@ import {
   ArrowUp,
   ChevronDown,
   ClipboardList,
+  Copy,
+  Lock,
   Plus,
   Save,
   Trash2,
   UserRound,
+  Users,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -28,6 +31,7 @@ import {
   type RoutineSetType,
 } from '@/lib/routine-format';
 import { ExercisePickerSheet } from './ExercisePickerSheet';
+import { ProgramRoutineList } from './ProgramRoutineList';
 import {
   DraftError,
   defaultDraftSets,
@@ -132,6 +136,9 @@ export function ProgramEditorView({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  // ADR-056: new trainer routines are private; admin-made ones are gym routines.
+  const [isShared, setIsShared] = useState(basePath.startsWith('/admin'));
+  const [duplicating, setDuplicating] = useState(false);
   const [pickerRoutineKey, setPickerRoutineKey] = useState<string | null>(null);
   const [openExercises, setOpenExercises] = useState<Set<string>>(new Set());
 
@@ -149,6 +156,7 @@ export function ProgramEditorView({
         }
         setProgram(json.data);
         setDraft(draftFromProgram(json.data));
+        setIsShared(!!json.data.isShared);
       } catch {
         if (!cancelled) setLoadError('Could not load program');
       } finally {
@@ -256,7 +264,10 @@ export function ProgramEditorView({
         {
           method: programId ? 'PUT' : 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(parsed.data),
+          // isShared only applies to library programs; the server ignores it on copies.
+          body: JSON.stringify(
+            program?.clientProfileId ? parsed.data : { ...parsed.data, isShared },
+          ),
         },
       );
       const json = await res.json();
@@ -272,6 +283,7 @@ export function ProgramEditorView({
       }
       setProgram(json.data);
       setDraft(draftFromProgram(json.data));
+      setIsShared(!!json.data.isShared);
     } catch {
       toast.error('Could not save. Check your connection.');
     } finally {
@@ -316,6 +328,69 @@ export function ProgramEditorView({
 
   const isClientCopy = !!program?.clientProfileId;
 
+  async function duplicate() {
+    if (!programId) return;
+    setDuplicating(true);
+    try {
+      const res = await fetch(`/api/routine-programs/${programId}/duplicate`, { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok) {
+        toast.error(json.error ?? 'Could not duplicate');
+        return;
+      }
+      toast.success('Copied to your routines');
+      router.replace(`${basePath}/${json.data.id}`);
+    } catch {
+      toast.error('Could not duplicate. Check your connection.');
+    } finally {
+      setDuplicating(false);
+    }
+  }
+
+  // ADR-056: someone else's library routine (a gym routine, or a colleague's
+  // shared one) is read-only. Duplicating is how a trainer customises it.
+  if (program && !isClientCopy && program.canEdit === false) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-4 pb-10">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => void goBack()}
+            aria-label="Back"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground active:bg-muted"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-xl font-bold tracking-tight">{program.name}</h1>
+            <p className="text-xs text-muted-foreground">
+              {program.routines.length} {program.routines.length === 1 ? 'routine' : 'routines'} ·
+              by {program.createdBy?.name ?? 'a former staff member'}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-start gap-2.5 rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-3">
+          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            This routine belongs to {program.createdBy?.name ?? 'another staff member'}. Only they
+            or an admin can change it. Duplicate it to make your own version you can edit.
+          </p>
+        </div>
+        {program.notes && (
+          <p className="whitespace-pre-wrap text-xs text-muted-foreground">{program.notes}</p>
+        )}
+        <ProgramRoutineList routines={program.routines} />
+        <button
+          onClick={() => void duplicate()}
+          disabled={duplicating}
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-semibold text-primary-foreground disabled:opacity-50"
+        >
+          <Copy className="h-4 w-4" />
+          {duplicating ? 'Copying…' : 'Duplicate to my routines'}
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       {ConfirmDialog}
@@ -344,10 +419,41 @@ export function ProgramEditorView({
         <div className="flex items-start gap-2.5 rounded-2xl border border-sky-500/25 bg-sky-500/5 px-3.5 py-3">
           <UserRound className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
           <p className="text-xs leading-relaxed text-sky-200/90">
-            You&rsquo;re editing <span className="font-semibold">this client&rsquo;s copy</span>.
-            The library template and other clients are not affected.
+            You&rsquo;re editing <span className="font-semibold">this client&rsquo;s plan</span>.
+            Every trainer of this client sees the same plan. The library routine and other clients
+            are not affected.
+            {program?.updatedBy && (
+              <span className="mt-1 block text-sky-200/60">
+                Last changed by {program.updatedBy.name}
+              </span>
+            )}
           </p>
         </div>
+      )}
+
+      {!isClientCopy && (
+        <label className="flex items-start gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3">
+          <input
+            type="checkbox"
+            checked={isShared}
+            onChange={(e) => {
+              setIsShared(e.target.checked);
+              setDirty(true);
+            }}
+            className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
+          />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5 text-sm font-semibold">
+              {isShared ? <Users className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+              Share with all trainers
+            </span>
+            <span className="mt-0.5 block text-xs text-muted-foreground">
+              {isShared
+                ? 'Every trainer can see and assign it. Only you and admins can change it, and clients who already have it keep their copy.'
+                : 'Private: only you (and admins) can see it.'}
+            </span>
+          </span>
+        </label>
       )}
 
       {/* Program fields */}

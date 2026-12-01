@@ -1064,3 +1064,46 @@ former member had no idea why they couldn't get in.
   calendars until handled by an admin.
 - Cut-off latency for an open app is up to ~60s (same as ADR-054).
 - The Flutter app (separate branch) does not use NextAuth credentials and doesn't show this notice.
+
+---
+
+## ADR-056: Routine Library Ownership: Private by Default, Gym Routines Admin-Only
+
+**Date:** 2026-11-28
+**Status:** Accepted (amends ADR-053's "library authoring: TRAINER + admins")
+
+**Context:** The head coach reported that one trainer's routine edits were changing other
+trainers' routines. A local repro confirmed it. ADR-053 made the library a single branch
+pool: any staff member could edit or archive any library program. `createdByUserId` was
+stored but never checked. Library edits never reached client copies, since those are
+deep copies. Separately, a client has one copy, so two trainers with active packages for
+the same client share it, and either one can replace it.
+
+**Decision (operator, 2026-11-28):**
+
+- **Ownership.** A library program belongs to its creator.
+  - **See:** admins, the creator, or anyone when `isShared`.
+  - **Edit and archive:** admins or the creator.
+  - Unseen programs return 404, and seen-but-not-editable ones return 403.
+- **Private by default.** Trainer-created programs start with `isShared = false`. The owner
+  can tick "Share with all trainers". Others can then see and assign it, but only the owner
+  and admins can change it.
+- **Gym routines admin-only.** Admin-created programs default to shared. The migration
+  marks existing admin-created library programs shared, including the seeded Push / Pull /
+  Legs. Trainers can't edit them.
+- **Duplicate** (`POST /api/routine-programs/[id]/duplicate`) creates a private copy that the
+  actor owns. This is how a trainer customises a routine they can't edit.
+- **One plan per client stays.** The plan is the client's, not the trainer's. The UI makes
+  sharing visible instead: the client card shows "Set up by X. Last changed by Y". The
+  replace confirmation names the person who set it up, and the editor banner says every
+  trainer of the client sees the same plan.
+- The session picker (`?detail=true`) lists shared programs plus the actor's own, admins
+  included. The admin library page (`?scope=all`) also lists other trainers' private ones.
+
+**Consequences:**
+
+- On prod, trainer-created library programs become private to their creator after the
+  migration. Other trainers lose sight of them. Clients who already have copies keep them.
+- Not addressed: editing a client's plan still changes the targets shown on that client's
+  past sessions linked to the edited routine. Session targets read live rows, with no
+  snapshot.
