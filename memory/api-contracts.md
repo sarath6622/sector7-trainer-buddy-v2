@@ -484,7 +484,10 @@ GET    /api/admin/audit-logs             → ?action&actorId&subjectType&subject
 ## Trainer Routes
 
 ```
-GET    /api/trainer/clients              → {} → ClientProfile[] (own clients only)
+GET    /api/trainer/clients              → {} → { data, pastClients, measurementReminderDays } (own clients only)
+       data = active package + cover clients. pastClients = one row per client whose package
+       with this trainer ended and was not renewed. Packages past their endDate are expired
+       BEFORE the lists are read, so a client is never in both. Updated: 2026-12-31 (ADR-057)
 GET    /api/trainer/clients/[id]         → {} → ClientProfile (with session count)
 GET    /api/trainer/schedule             → ?date&week&month → SessionInstance[] (own schedule)
 GET    /api/trainer/sessions/[id]        → {} → SessionInstance (with workout logs)
@@ -498,7 +501,10 @@ POST   /api/trainer/workouts             → { sessionInstanceId, exercises: Wor
 PUT    /api/trainer/workouts/[id]        → { sets?, reps?, weight?, rpe?, notes? } → WorkoutLog
 POST   /api/trainer/workouts/sync        → { logs: OfflineWorkoutEntry[] } → { synced: number, conflicts: SyncConflict[] }
 
-GET    /api/trainer/clients/[id]/progress → {} → ProgressEntry[]
+GET    /api/trainer/clients/[id]/progress → {} → { data: ProgressEntry[],
+                                              access: { readOnly, packageEndedAt } }
+       access.readOnly = this trainer's package with the client ended (ADR-057). The POST and
+       PUT below then return 403 PACKAGE_EXPIRED. Updated: 2026-12-31
 POST   /api/trainer/clients/[id]/progress → { weightKg?, bodyFatPercent?, ...measurements, photoUrls? } → ProgressEntry
 PUT    /api/trainer/progress/[id]        → { ...updatedFields } → ProgressEntry
 

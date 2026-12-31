@@ -17,6 +17,7 @@ import {
   Zap,
   MoveHorizontal,
   MoveVertical,
+  Eye,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -147,6 +148,9 @@ export default function TrainerClientProgressPage() {
   const [weightChart, setWeightChart] = useState<ChartPoint[]>([]);
   const [bodyFatChart, setBodyFatChart] = useState<ChartPoint[]>([]);
   const [muscleChart, setMuscleChart] = useState<ChartPoint[]>([]);
+  const [access, setAccess] = useState<{ readOnly: boolean; packageEndedAt: string | null } | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('body');
   const [exercises, setExercises] = useState<ExerciseSummary[]>([]);
@@ -179,8 +183,9 @@ export default function TrainerClientProgressPage() {
         fetch(`${base}/progress/charts?metric=muscleMass`).catch(() => null),
       ]);
       if (eRes.ok) {
-        const { data } = await eRes.json();
+        const { data, access: clientAccess } = await eRes.json();
         setEntries(data);
+        setAccess(clientAccess ?? null);
       }
       if (wRes.ok) {
         const { data } = await wRes.json();
@@ -304,6 +309,9 @@ export default function TrainerClientProgressPage() {
     setEditSaving(false);
   }
 
+  // ADR-057: the package ended, so everything is viewable but nothing editable.
+  const readOnly = access?.readOnly ?? false;
+
   const latest = entries[0];
   const oldest = entries[entries.length - 1];
 
@@ -359,8 +367,29 @@ export default function TrainerClientProgressPage() {
         </div>
       </div>
 
+      {readOnly && (
+        <div className="flex items-start gap-3 rounded-2xl bg-amber-500/10 px-4 py-3 ring-1 ring-amber-500/20">
+          <Eye className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <div>
+            <p className="text-sm font-semibold text-amber-600 dark:text-amber-400">
+              PT package expired. View only
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {access?.packageEndedAt &&
+                `Ended ${new Date(access.packageEndedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}. `}
+              Ask an admin to renew the package to book sessions, log measurements or change the
+              program.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* ADR-053: the client's training program (assign / edit copy / next up) */}
-      <ClientProgramCard clientProfileId={clientProfileId} editBasePath="/trainer/routines" />
+      <ClientProgramCard
+        clientProfileId={clientProfileId}
+        editBasePath="/trainer/routines"
+        readOnly={readOnly}
+      />
 
       {/* Tabs — top-level navigation */}
       <Tabs value={activeTab} onValueChange={setActiveTab}>
@@ -501,7 +530,7 @@ export default function TrainerClientProgressPage() {
                     deltaUnit={tile.unit}
                     lowerIsBetter={tile.lowerIsBetter}
                     hasData={val != null}
-                    onLog={() => openQuickLog(tile.key)}
+                    onLog={readOnly ? undefined : () => openQuickLog(tile.key)}
                   />
                 );
               })}
@@ -515,7 +544,7 @@ export default function TrainerClientProgressPage() {
               color="hsl(217 91% 60%)"
               gradientId="grad-w"
               data={weightChart}
-              onAdd={() => openQuickLog('weight')}
+              onAdd={readOnly ? undefined : () => openQuickLog('weight')}
             />
           )}
           {bodyFatChart.length > 0 && (
@@ -525,7 +554,7 @@ export default function TrainerClientProgressPage() {
               color="hsl(22 100% 55%)"
               gradientId="grad-bf"
               data={bodyFatChart}
-              onAdd={() => openQuickLog('bodyFat')}
+              onAdd={readOnly ? undefined : () => openQuickLog('bodyFat')}
             />
           )}
           {muscleChart.length > 0 && (
@@ -535,7 +564,7 @@ export default function TrainerClientProgressPage() {
               color="hsl(142 71% 45%)"
               gradientId="grad-mm"
               data={muscleChart}
-              onAdd={() => openQuickLog('muscleMass')}
+              onAdd={readOnly ? undefined : () => openQuickLog('muscleMass')}
             />
           )}
 
@@ -558,7 +587,7 @@ export default function TrainerClientProgressPage() {
                       unit="cm"
                       delta={getDelta(cur, old)}
                       lowerIsBetter
-                      onLog={() => openQuickLog(field)}
+                      onLog={readOnly ? undefined : () => openQuickLog(field)}
                     />
                   );
                 })}
@@ -568,7 +597,7 @@ export default function TrainerClientProgressPage() {
                     value={`${fmt(latest.bicepLeft)}/${fmt(latest.bicepRight)}`}
                     unit="cm"
                     delta={null}
-                    onLog={() => openQuickLog('bicep')}
+                    onLog={readOnly ? undefined : () => openQuickLog('bicep')}
                   />
                 )}
                 {latest?.thighLeft != null && (
@@ -577,7 +606,7 @@ export default function TrainerClientProgressPage() {
                     value={`${fmt(latest.thighLeft)}/${fmt(latest.thighRight)}`}
                     unit="cm"
                     delta={null}
-                    onLog={() => openQuickLog('thigh')}
+                    onLog={readOnly ? undefined : () => openQuickLog('thigh')}
                   />
                 )}
               </div>
@@ -585,7 +614,10 @@ export default function TrainerClientProgressPage() {
           )}
 
           {weightChart.length === 0 && bodyFatChart.length === 0 && (
-            <EmptyState label="No body metric data yet" onLog={() => openQuickLog('weight')} />
+            <EmptyState
+              label="No body metric data yet"
+              onLog={readOnly ? undefined : () => openQuickLog('weight')}
+            />
           )}
         </TabsContent>
 
@@ -608,14 +640,17 @@ export default function TrainerClientProgressPage() {
         {/* ── History tab ── */}
         <TabsContent value="history" className="mt-4 space-y-2">
           {entries.length === 0 ? (
-            <EmptyState label="No progress entries yet" onLog={() => openQuickLog('weight')} />
+            <EmptyState
+              label="No progress entries yet"
+              onLog={readOnly ? undefined : () => openQuickLog('weight')}
+            />
           ) : (
             entries.map((entry, i) => (
               <HistoryCard
                 key={entry.id}
                 entry={entry}
                 isLatest={i === 0}
-                onEdit={() => openEdit(entry)}
+                onEdit={readOnly ? undefined : () => openEdit(entry)}
               />
             ))
           )}
@@ -771,7 +806,7 @@ function MetricChip({
   deltaUnit: string;
   lowerIsBetter?: boolean;
   hasData: boolean;
-  onLog: () => void;
+  onLog?: () => void;
 }) {
   return (
     <div className="w-[128px] shrink-0 rounded-2xl bg-card p-3 ring-1 ring-border/50">
@@ -779,13 +814,15 @@ function MetricChip({
         <div className={`flex h-7 w-7 items-center justify-center rounded-xl ${iconBg}`}>
           {icon}
         </div>
-        <button
-          onClick={onLog}
-          className="flex items-center gap-0.5 text-[10px] font-medium text-primary hover:opacity-80"
-        >
-          <Plus className="h-3 w-3" />
-          Log
-        </button>
+        {onLog && (
+          <button
+            onClick={onLog}
+            className="flex items-center gap-0.5 text-[10px] font-medium text-primary hover:opacity-80"
+          >
+            <Plus className="h-3 w-3" />
+            Log
+          </button>
+        )}
       </div>
       <p className="mt-2 text-[10px] text-muted-foreground">{label}</p>
       <p className={`mt-0.5 font-bold leading-none ${value.includes('/') ? 'text-sm' : 'text-lg'}`}>
@@ -796,7 +833,9 @@ function MetricChip({
       </p>
       <div className="mt-1">
         {!hasData ? (
-          <span className="text-[9px] text-muted-foreground">Tap + Log to start</span>
+          <span className="text-[9px] text-muted-foreground">
+            {onLog ? 'Tap + Log to start' : 'Not recorded'}
+          </span>
         ) : (
           <DeltaChip diff={delta} unit={deltaUnit} lowerIsBetter={lowerIsBetter} />
         )}
@@ -818,7 +857,7 @@ function ChartCard({
   color: string;
   gradientId: string;
   data: ChartPoint[];
-  onAdd: () => void;
+  onAdd?: () => void;
 }) {
   return (
     <div className="rounded-2xl bg-card p-4 ring-1 ring-border/50">
@@ -826,12 +865,14 @@ function ChartCard({
         <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
           {title}
         </p>
-        <button
-          onClick={onAdd}
-          className="flex items-center gap-0.5 rounded-lg px-2 py-1 text-[10px] font-medium text-primary hover:bg-primary/10"
-        >
-          <Plus className="h-3 w-3" /> Log
-        </button>
+        {onAdd && (
+          <button
+            onClick={onAdd}
+            className="flex items-center gap-0.5 rounded-lg px-2 py-1 text-[10px] font-medium text-primary hover:bg-primary/10"
+          >
+            <Plus className="h-3 w-3" /> Log
+          </button>
+        )}
       </div>
       <ProgressLineChart
         data={data}
@@ -857,15 +898,17 @@ function MiniMetricCard({
   unit: string;
   delta: number | null;
   lowerIsBetter?: boolean;
-  onLog: () => void;
+  onLog?: () => void;
 }) {
   return (
     <div className="rounded-2xl bg-card p-3 ring-1 ring-border/50">
       <div className="flex items-center justify-between">
         <p className="text-xs text-muted-foreground">{label}</p>
-        <button onClick={onLog} className="text-[10px] text-primary hover:opacity-80">
-          <Plus className="h-3 w-3" />
-        </button>
+        {onLog && (
+          <button onClick={onLog} className="text-[10px] text-primary hover:opacity-80">
+            <Plus className="h-3 w-3" />
+          </button>
+        )}
       </div>
       <p className="mt-1 text-base font-bold">
         {value}
@@ -883,7 +926,7 @@ function HistoryCard({
 }: {
   entry: ProgressEntry;
   isLatest: boolean;
-  onEdit: () => void;
+  onEdit?: () => void;
 }) {
   const date = new Date(entry.recordedAt);
   const day = date.getDate();
@@ -930,12 +973,14 @@ function HistoryCard({
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">{metrics.length} measurements</p>
         </div>
-        <button
-          onClick={onEdit}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          <Pencil className="h-3.5 w-3.5" />
-        </button>
+        {onEdit && (
+          <button
+            onClick={onEdit}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
 
       {metrics.length > 0 && (
@@ -953,7 +998,7 @@ function HistoryCard({
   );
 }
 
-function EmptyState({ label, onLog }: { label: string; onLog: () => void }) {
+function EmptyState({ label, onLog }: { label: string; onLog?: () => void }) {
   return (
     <div className="flex flex-col items-center gap-4 rounded-2xl border border-dashed border-border/50 py-16 text-center">
       <div className="flex h-16 w-16 items-center justify-center rounded-full bg-muted">
@@ -961,16 +1006,20 @@ function EmptyState({ label, onLog }: { label: string; onLog: () => void }) {
       </div>
       <div>
         <p className="font-medium">{label}</p>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Tap below to record the first measurement
-        </p>
+        {onLog && (
+          <p className="mt-1 text-sm text-muted-foreground">
+            Tap below to record the first measurement
+          </p>
+        )}
       </div>
-      <button
-        onClick={onLog}
-        className="flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90"
-      >
-        <Plus className="h-4 w-4" /> Log Measurement
-      </button>
+      {onLog && (
+        <button
+          onClick={onLog}
+          className="flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90"
+        >
+          <Plus className="h-4 w-4" /> Log Measurement
+        </button>
+      )}
     </div>
   );
 }

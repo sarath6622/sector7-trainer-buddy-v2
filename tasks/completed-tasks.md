@@ -4,6 +4,25 @@
 
 ---
 
+## Expired PT package: trainer keeps view-only access (2026-12-31)
+
+### S7-PC-08: Trainer loses sight of a client when the PT package expires
+
+- **Agent:** @backend + @ui + @qa
+- **Completed:** 2026-12-31, pushed to `main`. No migration.
+- **Decisions:** ADR-057.
+- **Files Changed:**
+  - `src/services/client-access.service.ts` (new): read-only rule and edit guards
+  - `src/app/api/trainer/clients/route.ts`: expire before reading lists; renewed clients are no longer also "past"
+  - `src/app/api/trainer/clients/[id]/progress/route.ts`, `src/app/api/trainer/progress/[id]/route.ts`: guards, `access` in GET
+  - `src/app/(dashboard)/trainer/{page,clients/page,clients/[id]/progress/page}.tsx`,
+    `src/components/calendar/ClientWorkoutCalendar.tsx`, `src/components/routines/ClientProgramCard.tsx`
+  - `memory/api-contracts.md`, `memory/decisions.md`
+- **Tests:** `tests/unit/client-access-service.test.ts` (new), `tests/unit/client-program-card-readonly.test.tsx`
+  (new), `tests/unit/client-workout-calendar.test.tsx` (+1). Full unit suite: 43 failures before and after.
+- **Verified:** in Chrome at 390x844 against a throwaway Postgres. The Playwright e2e suite was not run
+  (local Docker was down).
+
 ## Routine ownership: private by default, gym routines admin-only (2026-11-28)
 
 ### S7-RT-04: Stop one trainer's routine edits changing other trainers' routines

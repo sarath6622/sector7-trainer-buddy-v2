@@ -22,7 +22,7 @@ beforeEach(() => {
     vi.fn(async (input: RequestInfo | URL) => {
       calls.push(String(input));
       return new Response(JSON.stringify({ data: [] }), { status: 200 });
-    })
+    }),
   );
 });
 
@@ -57,6 +57,20 @@ describe('ClientWorkoutCalendar client picker', () => {
 
     await waitFor(() => expect(calls.some((u) => u.includes('/cp-3/workout-calendar'))).toBe(true));
     expect(screen.getByRole('button', { name: /Aiswarya Nair/ })).toBeTruthy();
+  });
+
+  it('keeps clients with an expired package searchable, and tags them', () => {
+    render(
+      <ClientWorkoutCalendar
+        clients={[
+          ...CLIENTS,
+          { id: 'cp-4', firstName: 'Expired', lastName: 'Client', expired: true },
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Test Hazeena B/ }));
+    expect(screen.getAllByText('Package expired')).toHaveLength(1);
+    expect(screen.getByRole('option', { name: /Expired Client/ })).toBeTruthy();
   });
 
   it('renders nothing when the trainer has no clients', () => {

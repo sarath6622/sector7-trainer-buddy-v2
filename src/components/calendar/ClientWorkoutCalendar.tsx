@@ -10,6 +10,8 @@ export interface CalendarClient {
   id: string;
   firstName: string;
   lastName: string;
+  /** The trainer's package with this client has ended (view only, ADR-057). */
+  expired?: boolean;
 }
 
 /**
@@ -21,8 +23,13 @@ export function ClientWorkoutCalendar({ clients }: { clients: CalendarClient[] }
   const [selectedId, setSelectedId] = useState<string | null>(clients[0]?.id ?? null);
 
   const options = useMemo(
-    () => clients.map((c) => ({ value: c.id, label: `${c.firstName} ${c.lastName}` })),
-    [clients]
+    () =>
+      clients.map((c) => ({
+        value: c.id,
+        label: `${c.firstName} ${c.lastName}`,
+        hint: c.expired ? 'Package expired' : undefined,
+      })),
+    [clients],
   );
 
   if (clients.length === 0) return null;

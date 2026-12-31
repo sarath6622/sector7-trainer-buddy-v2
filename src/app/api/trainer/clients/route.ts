@@ -24,6 +24,13 @@ export async function GET() {
     const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
+    // Lazy expiry, before any list is read: otherwise the first load after a
+    // package ends shows the client as both active and past.
+    await prisma.ptPackage.updateMany({
+      where: { branchId, trainerProfileId, isActive: true, endDate: { lt: now } },
+      data: { isActive: false },
+    });
+
     // ── 1. Primary clients via PT package ──────────────────────
     const packages = await prisma.ptPackage.findMany({
       where: { branchId, trainerProfileId, isActive: true },
@@ -215,13 +222,14 @@ export async function GET() {
     );
 
     // ── 3. Past clients (inactive PT packages) ─────────────────
-    await prisma.ptPackage.updateMany({
-      where: { branchId, trainerProfileId, isActive: true, endDate: { lt: now } },
-      data: { isActive: false },
-    });
-
     const pastPackages = await prisma.ptPackage.findMany({
-      where: { branchId, trainerProfileId, isActive: false },
+      where: {
+        branchId,
+        trainerProfileId,
+        isActive: false,
+        // A renewed client has old inactive packages too, but isn't a past client.
+        clientProfileId: { notIn: [...primaryClientIds] },
+      },
       include: {
         client: {
           include: {

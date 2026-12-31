@@ -413,10 +413,14 @@ export default function TrainerClientsPage() {
             <div className="space-y-3">
               <div className="flex items-center gap-2">
                 <History className="h-4 w-4 text-muted-foreground/60" />
-                <h2 className="text-sm font-semibold text-muted-foreground/60 uppercase tracking-widest">
+                <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-widest">
                   Past Clients
                 </h2>
               </div>
+              <p className="text-xs text-muted-foreground">
+                Tap a client to view their progress and history. Renew the package to book sessions
+                or make changes.
+              </p>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {pastClients.map((item) => {
                   const fullName = `${item.clientProfile.user.firstName} ${item.clientProfile.user.lastName}`;
@@ -428,19 +432,19 @@ export default function TrainerClientsPage() {
                     <Link
                       key={item.clientProfile.id}
                       href={`/trainer/clients/${item.clientProfile.id}/progress`}
-                      className="group rounded-2xl bg-card/50 p-4 ring-1 ring-border/30 opacity-60 hover:opacity-100 transition-all hover:ring-border/60"
+                      className="group rounded-2xl bg-card p-4 ring-1 ring-border/50 transition-all hover:ring-primary/40"
                     >
                       <div className="flex items-start gap-3">
                         <div
-                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${color.bg} ring-2 ${color.ring} grayscale`}
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${color.bg} ring-2 ${color.ring}`}
                         >
                           <span className={`text-sm font-bold ${color.text}`}>{initials}</span>
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2 flex-wrap">
                             <p className="truncate text-sm font-semibold">{fullName}</p>
-                            <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                              Expired
+                            <span className="shrink-0 rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                              Package expired
                             </span>
                           </div>
                           <p className="mt-1 text-[11px] text-muted-foreground">
@@ -457,7 +461,7 @@ export default function TrainerClientsPage() {
                             </div>
                           )}
                         </div>
-                        <ChevronRight className="h-4 w-4 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 shrink-0 mt-0.5" />
+                        <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
                       </div>
                     </Link>
                   );

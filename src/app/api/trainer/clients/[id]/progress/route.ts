@@ -2,6 +2,10 @@ import { NextResponse } from 'next/server';
 import { getServerSession, hasRole } from '@/lib/auth';
 import { toErrorResponse } from '@/lib/errors';
 import { createProgressSchema } from '@/lib/validators';
+import {
+  assertTrainerCanEditClient,
+  getTrainerClientAccess,
+} from '@/services/client-access.service';
 import * as progressService from '@/services/progress.service';
 
 /**
@@ -15,6 +19,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
 
     const { id: clientProfileId } = await params;
+    await assertTrainerCanEditClient({
+      actor: session.user,
+      clientProfileId,
+      branchId: session.user.branchId,
+    });
+
     const body = await req.json();
     const input = createProgressSchema.parse(body);
 
@@ -45,12 +55,14 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
     const { id: clientProfileId } = await params;
 
-    const entries = await progressService.listProgressEntries({
-      clientProfileId,
-      branchId: session.user.branchId,
-    });
+    const branchId = session.user.branchId;
 
-    return NextResponse.json({ data: entries });
+    const [entries, access] = await Promise.all([
+      progressService.listProgressEntries({ clientProfileId, branchId }),
+      getTrainerClientAccess({ actor: session.user, clientProfileId, branchId }),
+    ]);
+
+    return NextResponse.json({ data: entries, access });
   } catch (error) {
     console.error('[GET /api/trainer/clients/[id]/progress] Error:', error);
     const { error: msg, code, status } = toErrorResponse(error);

@@ -1107,3 +1107,27 @@ the same client share it, and either one can replace it.
 - Not addressed: editing a client's plan still changes the targets shown on that client's
   past sessions linked to the edited routine. Session targets read live rows, with no
   snapshot.
+
+---
+
+## ADR-057: Expired PT Package Means View Only for the Trainer
+
+**Date:** 2026-12-31
+**Status:** Accepted
+
+**Context:** A trainer reported losing access to a client once the PT package expired. A local
+repro showed the progress page still opened, but the client vanished from the dashboard
+calendar search, and booking and program changes returned 403. The page still offered
+controls that could only fail, while body measurements could still be logged.
+
+**Decision (operator, 2026-12-31):** view only until renewal.
+
+- The trainer keeps full read access. Expired clients stay searchable in the dashboard
+  Client Calendar, tagged "Package expired".
+- Booking, program changes and body measurements are blocked until renewal. Measurements use
+  `client-access.service.ts` and return 403 `PACKAGE_EXPIRED`. The UI hides these controls.
+- Unaffected: admins (head coach included), trainers with an upcoming cover session for the
+  client, and staff who never held a package with the client (e.g. kickboxing).
+
+**Consequences:** Sessions already on the calendar before expiry can still be started and
+logged. The Schedule page client picker lists active clients only, since it is for booking.

@@ -121,6 +121,7 @@ export default function TrainerDashboard() {
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [clients, setClients] = useState<ClientWithPackage[]>([]);
+  const [pastClients, setPastClients] = useState<Pick<ClientWithPackage, 'clientProfile'>[]>([]);
 
   const fetchAll = useCallback(async () => {
     const now = new Date();
@@ -165,7 +166,8 @@ export default function TrainerDashboard() {
         setMonthSessions(data);
       }
       if (clientsRes.ok) {
-        const { data } = await clientsRes.json();
+        const { data, pastClients: past } = await clientsRes.json();
+        setPastClients(past ?? []);
         setClients((data as ClientWithPackage[]).filter((c) => !c.isReassigned));
       }
       if (cfTodayRes.ok) {
@@ -482,10 +484,14 @@ export default function TrainerDashboard() {
 
       {/* ── Client Workout Calendar (tabbed per client) ── */}
       <ClientWorkoutCalendar
-        clients={clients.map((c) => ({
+        clients={[
+          ...clients.map((c) => ({ ...c, expired: false })),
+          ...pastClients.map((c) => ({ ...c, expired: true })),
+        ].map((c) => ({
           id: c.clientProfile.id,
           firstName: c.clientProfile.user.firstName,
           lastName: c.clientProfile.user.lastName,
+          expired: c.expired,
         }))}
       />
 

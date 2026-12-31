@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession, hasRole } from '@/lib/auth';
 import { toErrorResponse } from '@/lib/errors';
 import { updateProgressSchema } from '@/lib/validators';
+import { assertTrainerCanEditProgressEntry } from '@/services/client-access.service';
 import * as progressService from '@/services/progress.service';
 
 /**
@@ -15,6 +16,12 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     }
 
     const { id: progressId } = await params;
+    await assertTrainerCanEditProgressEntry({
+      actor: session.user,
+      progressId,
+      branchId: session.user.branchId,
+    });
+
     const body = await req.json();
     const input = updateProgressSchema.parse(body);
 

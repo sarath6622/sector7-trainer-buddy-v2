@@ -21,11 +21,14 @@ export function ClientProgramCard({
   clientProfileId,
   clientName,
   editBasePath,
+  readOnly = false,
 }: {
   clientProfileId: string;
   clientName?: string;
   /** `/trainer/routines` or `/admin/routines` — the editor route for the copy. */
   editBasePath: string;
+  /** Hide every control that changes the program (expired package, ADR-057). */
+  readOnly?: boolean;
 }) {
   const { confirm, ConfirmDialog } = useConfirm();
   const [program, setProgram] = useState<ClientProgramDto | null>(null);
@@ -113,7 +116,7 @@ export function ClientProgramCard({
         <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/60">
           Training program
         </p>
-        {program && (
+        {program && !readOnly && (
           <div className="flex items-center gap-0.5">
             <Link
               href={`${editBasePath}/${program.id}`}
@@ -143,16 +146,19 @@ export function ClientProgramCard({
       {!loading && !program && (
         <div className="flex items-center gap-3">
           <p className="flex-1 text-xs text-muted-foreground">
-            No program assigned. Pick one from the routine library and the trainer can start each
-            session from it.
+            {readOnly
+              ? 'No program assigned.'
+              : 'No program assigned. Pick one from the routine library and the trainer can start each session from it.'}
           </p>
-          <button
-            onClick={() => setAssignOpen(true)}
-            className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground"
-          >
-            <ClipboardCheck className="h-3.5 w-3.5" />
-            Assign
-          </button>
+          {!readOnly && (
+            <button
+              onClick={() => setAssignOpen(true)}
+              className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-foreground"
+            >
+              <ClipboardCheck className="h-3.5 w-3.5" />
+              Assign
+            </button>
+          )}
         </div>
       )}
 
