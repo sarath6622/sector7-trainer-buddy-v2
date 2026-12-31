@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession, hasRole } from '@/lib/auth';
 import { toErrorResponse } from '@/lib/errors';
 import { prisma } from '@/lib/prisma';
+import { packageExpiryCutoff } from '@/lib/package-expiry';
 
 export async function GET() {
   try {
@@ -27,7 +28,12 @@ export async function GET() {
     // Lazy expiry, before any list is read: otherwise the first load after a
     // package ends shows the client as both active and past.
     await prisma.ptPackage.updateMany({
-      where: { branchId, trainerProfileId, isActive: true, endDate: { lt: now } },
+      where: {
+        branchId,
+        trainerProfileId,
+        isActive: true,
+        endDate: { lt: packageExpiryCutoff(now) },
+      },
       data: { isActive: false },
     });
 

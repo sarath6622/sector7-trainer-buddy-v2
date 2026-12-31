@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { packageExpiryCutoff } from '@/lib/package-expiry';
 import { auditLog } from '@/lib/audit';
 import { sendNotification } from '@/lib/notifications';
 import { AppError } from '@/lib/errors';
@@ -200,7 +201,7 @@ export async function getPtPackages(input: ListPtPackagesInput) {
     where: {
       branchId: input.branchId,
       isActive: true,
-      endDate: { lt: new Date() },
+      endDate: { lt: packageExpiryCutoff() },
     },
     data: { isActive: false },
   });

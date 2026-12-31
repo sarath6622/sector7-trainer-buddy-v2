@@ -1131,3 +1131,19 @@ controls that could only fail, while body measurements could still be logged.
 
 **Consequences:** Sessions already on the calendar before expiry can still be started and
 logged. The Schedule page client picker lists active clients only, since it is for booking.
+
+---
+
+## ADR-058: A PT Package Is Active Through the End of Its Last Day
+
+**Date:** 2026-12-31
+**Status:** Accepted
+
+**Context:** `PtPackage.endDate` is stored as midnight UTC of the chosen day. Expiry compared it
+with the current time, so packages expired at 05:30 IST on their last day. The client
+dashboard showed "Package Expired" for that whole day.
+
+**Decision (operator, 2026-12-31):** the end date is inclusive. A package expires at 00:00 IST
+the next day. `src/lib/package-expiry.ts` is the only place that decides this; new code must
+use it rather than comparing `endDate` with the current time. Stored values are unchanged,
+so there is no migration. Gym time is a fixed IST offset.

@@ -3,6 +3,7 @@ import { getServerSession, hasRole } from '@/lib/auth';
 import { toErrorResponse } from '@/lib/errors';
 import { getSessionCounts } from '@/services/session.service';
 import { prisma } from '@/lib/prisma';
+import { daysUntilPackageEnd } from '@/lib/package-expiry';
 import { buildWeighInNudge } from '@/lib/weighIn';
 
 export async function GET() {
@@ -84,15 +85,10 @@ export async function GET() {
     };
 
     if (activePkg?.endDate) {
-      const end = new Date(
-        activePkg.endDate.getFullYear(),
-        activePkg.endDate.getMonth(),
-        activePkg.endDate.getDate(),
-      );
-      const daysLeft = Math.ceil((end.getTime() - today.getTime()) / 86_400_000);
+      const daysLeft = daysUntilPackageEnd(activePkg.endDate, now);
       packageExpiry = {
         daysUntilExpiry: daysLeft,
-        isExpired: daysLeft <= 0,
+        isExpired: daysLeft < 0,
         endDate: activePkg.endDate.toISOString(),
         startDate: activePkg.startDate.toISOString(),
       };

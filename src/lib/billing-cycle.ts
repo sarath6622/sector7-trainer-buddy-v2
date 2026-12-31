@@ -29,6 +29,8 @@
  * scheduling pages build theirs.
  */
 
+import { isPackageExpired } from './package-expiry';
+
 const MONTH_NAMES = [
   'Jan',
   'Feb',
@@ -172,7 +174,8 @@ export function getPackageState(
   refDate: Date,
   counts: { used: number; totalSessions: number },
 ): PackageState {
-  if (cfg.hardEndDate && refDate > cfg.hardEndDate) return 'CLOSED';
+  // The end date's own day still counts (ADR-058).
+  if (isPackageExpired(cfg.hardEndDate, refDate)) return 'CLOSED';
   if (counts.totalSessions > 0 && counts.used >= counts.totalSessions) return 'EXHAUSTED';
   if (refDate > getNominalEnd(cfg)) return 'GRACE';
   return 'ACTIVE';

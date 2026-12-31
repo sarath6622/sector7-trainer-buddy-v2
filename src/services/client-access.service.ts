@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { isPackageExpired } from '@/lib/package-expiry';
 import { AppError } from '@/lib/errors';
 import { hasRole } from '@/lib/auth';
 
@@ -48,7 +49,7 @@ export async function getTrainerClientAccess({
 
   // `isActive` is only cleared lazily, so the end date is checked as well.
   const now = new Date();
-  if (packages.some((p) => p.isActive && (!p.endDate || p.endDate >= now))) return FULL_ACCESS;
+  if (packages.some((p) => p.isActive && !isPackageExpired(p.endDate, now))) return FULL_ACCESS;
 
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const cover = await prisma.sessionInstance.findFirst({

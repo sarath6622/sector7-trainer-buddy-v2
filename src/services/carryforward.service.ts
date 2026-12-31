@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { packageExpiryCutoff } from '@/lib/package-expiry';
 import { auditLog } from '@/lib/audit';
 import { AppError } from '@/lib/errors';
 
@@ -296,7 +297,7 @@ export async function processCycleEndsForPackages(
     where: {
       ...(branchId ? { branchId } : {}),
       isActive: true,
-      endDate: { lt: now, not: null },
+      endDate: { lt: packageExpiryCutoff(now), not: null },
       OR: [{ lastProcessedAt: null }, { lastProcessedAt: { lt: prisma.ptPackage.fields.endDate } }],
     },
     include: {

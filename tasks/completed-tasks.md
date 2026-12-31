@@ -4,6 +4,20 @@
 
 ---
 
+## PT packages stay active through their last day (2026-12-31)
+
+### S7-PC-09: Packages expired at 05:30 IST on their end date
+
+- **Agent:** @backend + @qa
+- **Completed:** 2026-12-31. No migration.
+- **Decisions:** ADR-058.
+- **Files Changed:** `src/lib/package-expiry.ts` (new, the single expiry rule), used by
+  `src/lib/billing-cycle.ts`, `src/services/{pt-package,carryforward,client-access}.service.ts`,
+  `src/app/api/trainer/clients/route.ts`, `src/app/api/client/dashboard/route.ts`
+- **Tests:** `tests/unit/package-expiry.test.ts` (new). Full unit suite: same 43 failures before and after.
+- **Verified:** production build with TZ=UTC on a throwaway Postgres, package ending today vs yesterday.
+- **Found, not fixed:** `/api/cron/process-cycles` exports only POST, but Vercel Cron sends GET.
+
 ## Expired PT package: trainer keeps view-only access (2026-12-31)
 
 ### S7-PC-08: Trainer loses sight of a client when the PT package expires
